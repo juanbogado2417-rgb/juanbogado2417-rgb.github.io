@@ -647,18 +647,36 @@ function sanitizeMovesForOriana(){
   });
 }
 
+function saveDataWithPin(k, data, pinKey){
+  try {
+    if(typeof CryptoJS !== 'undefined'){
+      let encrypted = CryptoJS.AES.encrypt(JSON.stringify(data), pinKey).toString();
+      localStorage.setItem('contabilidad_casa_'+k, encrypted);
+    } else {
+      localStorage.setItem('contabilidad_casa_'+k, JSON.stringify(data));
+    }
+  } catch(e) {
+    localStorage.setItem('contabilidad_casa_'+k, JSON.stringify(data));
+  }
+}
+
+function saveData(k, data){ saveDataWithPin(k, data, getMasterPin()); }
+
 (function syncSeedIfNewer(){
   let seed = getEmbeddedSeed();
   if(!seed || !seed.exportedAt) return;
   let localStamp = localStorage.getItem('contabilidad_casa_seed_stamp') || '';
-  if(seed.exportedAt > localStamp){
-    if(typeof seed.adminPin === 'string' && seed.adminPin.trim()){
-      localStorage.setItem('contabilidad_casa_admin_pin', seed.adminPin.trim());
-    }
-    let pin = getMasterPin();
+  if(seed.exportedAt !== localStamp){
+    let activePin = (typeof seed.adminPin === 'string' && seed.adminPin.trim())
+      ? seed.adminPin.trim()
+      : getMasterPin();
+    localStorage.setItem('contabilidad_casa_admin_pin', activePin);
+
     ['clients', 'moves', 'taxes', 'subClients', 'importHistory'].forEach(k => {
+      localStorage.removeItem('bc5_' + k);
+      localStorage.removeItem('contabilidad_casa_' + k);
       if(Array.isArray(seed[k])){
-        saveDataWithPin(k, seed[k], pin);
+        saveDataWithPin(k, seed[k], activePin);
       }
     });
     localStorage.setItem('contabilidad_casa_seed_stamp', seed.exportedAt);
@@ -683,21 +701,6 @@ function loadData(k){
   if(Array.isArray(seed[k])) return seed[k];
   return [];
 }
-
-function saveDataWithPin(k, data, pinKey){
-  try {
-    if(typeof CryptoJS !== 'undefined'){
-      let encrypted = CryptoJS.AES.encrypt(JSON.stringify(data), pinKey).toString();
-      localStorage.setItem('contabilidad_casa_'+k, encrypted);
-    } else {
-      localStorage.setItem('contabilidad_casa_'+k, JSON.stringify(data));
-    }
-  } catch(e) {
-    localStorage.setItem('contabilidad_casa_'+k, JSON.stringify(data));
-  }
-}
-
-function saveData(k, data){ saveDataWithPin(k, data, getMasterPin()); }
 
 let clients=loadData('clients');
 let moves=loadData('moves');
