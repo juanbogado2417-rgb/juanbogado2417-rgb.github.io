@@ -156,7 +156,7 @@ body.force-desktop.is-admin .subclient-metrics-grid{grid-template-columns:repeat
 
 <div id="accessGate" class="gate-wrap" style="display: none;">
   <h2>Ingresar al portal</h2>
-  <div class="muted" id="lockReasonText" style="margin-bottom:14px">Sesión bloqueada automáticamente al salir de la pestaña.</div>
+  <div class="muted" id="lockReasonText" style="margin-bottom:14px">Ingresá tus datos para consultar tu información.</div>
   <div class="gate-tabs">
     <button type="button" class="" id="gateTabClient">Acceso Cliente</button>
     <button type="button" id="gateTabAdmin" class="active">Administrador</button>
@@ -164,10 +164,6 @@ body.force-desktop.is-admin .subclient-metrics-grid{grid-template-columns:repeat
 
   <form id="gateClientForm" style="display: none;">
     <div class="formgrid">
-      <div class="field full">
-        <label>Clave del sistema</label>
-        <input id="gateClientSysKey" type="password" placeholder="Clave de acceso del portal" required="">
-      </div>
       <div class="field full">
         <label>CUIT / CUIL</label>
         <input id="gateClientCuit" placeholder="Ej: 20-12345678-9 o 20123456789" required="">
@@ -186,7 +182,7 @@ body.force-desktop.is-admin .subclient-metrics-grid{grid-template-columns:repeat
     <div class="formgrid">
       <div class="field full">
         <label>Clave del sistema</label>
-        <input id="gateAdminSysKey" type="password" placeholder="Clave de acceso del portal" required="">
+        <input id="gateAdminSysKey" type="password" placeholder="Clave de acceso del sistema" required="">
       </div>
       <div class="field full">
         <label>PIN de Administrador</label>
@@ -467,7 +463,7 @@ body.force-desktop.is-admin .subclient-metrics-grid{grid-template-columns:repeat
   <section id="scanner" hidden="" class="admin-only">
     <div class="toolbar">
       <div><h1>Carga de Facturas y Excel</h1><div class="muted">Vista previa antes de importar, detector expandido y anti-duplicados.</div></div>
-      <span class="pill">Motor V26.1</span>
+      <span class="pill">Motor V26.2</span>
     </div>
     <div class="notice"><b>Reglas activas:</b> vista previa previa a guardar, anti-duplicados automático, <i>L.C. Leonel</i> exclusivo de la cuenta de <b>Oriana</b> y detección ampliada de columnas y fechas.</div>
     <div class="panel">
@@ -543,11 +539,11 @@ body.force-desktop.is-admin .subclient-metrics-grid{grid-template-columns:repeat
   </main>
 </div>
 
-<div class="toast show" id="toastBox">Sesión de administrador iniciada</div>
+<div class="toast" id="toastBox">Sesión de administrador iniciada</div>
 
 <div class="modal" id="changeSystemKeyModal"><div class="dialog">
   <h2>Cambiar Clave del Sistema</h2>
-  <div class="muted" style="margin-bottom:12px">Esta clave se solicita en la pantalla de ingreso y se incluye al exportar la web.</div>
+  <div class="muted" style="margin-bottom:12px">Esta clave se solicita en la pantalla de Administrador y se incluye al exportar la web.</div>
   <form id="changeSystemKeyForm">
     <div class="formgrid">
       <div class="field full">
@@ -639,7 +635,7 @@ body.force-desktop.is-admin .subclient-metrics-grid{grid-template-columns:repeat
 
 <div class="modal" id="movementModal"><div class="dialog"><h2 id="movementModalTitle">Movimiento</h2><form id="movementForm"><input type="hidden" id="mEditId"><div class="formgrid"><div class="field"><label>Fecha</label><input id="mDate" type="date" required=""></div><div class="field"><label>Cliente</label><select id="mClient" required=""></select></div><div class="field"><label>Tipo</label><select id="mType"><option>Ingreso</option><option>Egreso</option><option id="mOptLeonel" value="Fondo Leonel" hidden="">Fondo Leonel</option></select></div><div class="field"><label>Categoría</label><select id="mCategory"><option>Ventas / facturación</option><option>Servicios</option><option>Mercadería</option><option>Alquiler</option><option>Impuestos</option><option>Monotributo</option><option>Obra social</option><option>Servicios públicos</option><option>Transporte</option><option value="Fondos / L.C. Leonel">Fondos / L.C. Leonel</option><option>Otros</option></select></div><div class="field"><label>Importe (ARS)</label><input id="mAmount" type="number" min="0.01" step="0.01" required=""></div><div class="field"><label>Medio de pago</label><select id="mPayment"><option>Transferencia</option><option>Efectivo</option><option>Mercado Pago</option><option>Tarjeta</option><option>Otro</option></select></div><div class="field full"><label>Descripción / número</label><input id="mDescription"></div></div><div class="actions"><button type="button" class="secondary" data-close="movementModal">Cancelar</button><button>Guardar</button></div></form></div></div>
 
-<script id="embeddedSeedData" type="application/json">{"exportedAt":"2026-12-01T19:39:20.331Z","systemKey":"BOGADO2026","adminPin":"7349","clients":[],"moves":[],"taxes":[],"subClients":[],"importHistory":[{"time":"28/11/26, 1:36 p. m.","fileName":"Balance.xlsx","added":839,"skipped":3},{"time":"28/11/26, 1:38 p. m.","fileName":"Balance.xlsx","added":72,"skipped":770}]}</script>
+<script id="embeddedSeedData" type="application/json">{"exportedAt":"2026-12-01T19:49:42.912Z","systemKey":"BOGADO2026","adminPin":"7349","clients":[],"moves":[],"taxes":[],"subClients":[],"importHistory":[{"time":"28/11/26, 1:36 p. m.","fileName":"Balance.xlsx","added":839,"skipped":3},{"time":"28/11/26, 1:38 p. m.","fileName":"Balance.xlsx","added":72,"skipped":770}]}</script>
 <script>
 if(window.pdfjsLib)pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
 const $=id=>document.getElementById(id),fmt=n=>new Intl.NumberFormat('es-AR',{style:'currency',currency:'ARS',maximumFractionDigits:2}).format(Number(n)||0);
@@ -1053,8 +1049,6 @@ $('gateTabAdmin').onclick = ()=>{
 
 $('gateClientForm').onsubmit = (e)=>{
   e.preventDefault();
-  let sysKey = $('gateClientSysKey').value.trim();
-  if(sysKey !== getSystemAccessKey()){ alert('Clave del sistema incorrecta.'); return; }
   let cuitInput = normalizeTaxId($('gateClientCuit').value);
   let pinInput = $('gateClientPin').value.trim();
   let found = clients.find(c => normalizeTaxId(c.cuit) === cuitInput && String(c.pin || '1234').trim() === pinInput);
@@ -1302,7 +1296,7 @@ function filteredMovementsTab(){
   });
   let dir = movesSortAsc ? 1 : -1;
   return list.sort((a,b)=>{
-    if(movesSortField === 'amount') return (Number(a.amount)||0 - (Number(b.amount)||0)) * dir;
+    if(movesSortField === 'amount') return ((Number(a.amount)||0) - (Number(b.amount)||0)) * dir;
     if(movesSortField === 'client'){
       let na = clients.find(x=>x.id===a.clientId)?.name || '';
       let nb = clients.find(x=>x.id===b.clientId)?.name || '';
@@ -1895,7 +1889,7 @@ $('export').onclick=()=>exportMovesRows(filtered(), 'ContabilidadEnCasa_General.
 $('exportMovesCsvBtn').onclick=()=>exportMovesRows(filteredMovementsTab(), 'ContabilidadEnCasa_Movimientos.csv');
 
 $('backupJsonBtn').onclick = ()=>{
-  let backupObj = { version: 'V26.1', exportedAt: new Date().toISOString(), clients, moves, taxes, subClients };
+  let backupObj = { version: 'V26.2', exportedAt: new Date().toISOString(), clients, moves, taxes, subClients };
   let blob = new Blob([JSON.stringify(backupObj, null, 2)], { type: 'application/json' });
   let a = document.createElement('a'); a.href = URL.createObjectURL(blob);
   a.download = `Respaldo_ContabilidadEnCasa_${new Date().toISOString().slice(0,10)}.json`;
@@ -2104,7 +2098,7 @@ function analyzeAdaptiveExcelSheet(rows, sheetName, fileName, targetClientId, ba
       if(rawAmt !== 0 && Math.abs(rawAmt) < 10000000000 && !/^(total|subtotal|ganancia|final)\b/i.test(desc)){
         let rowType = singleTypeCol >= 0 ? String(row[singleTypeCol] || '').toLowerCase() : '';
         let type = defaultSingleType;
-        if(rowType.includes('ing') || rowType.includes('entr') || rawAmt > 0 && !rowType) type = rowType.includes('egr') || rowType.includes('sal') ? 'Egreso' : (rowType ? 'Ingreso' : defaultSingleType);
+        if(rowType.includes('ing') || rowType.includes('entr') || (rawAmt > 0 && !rowType)) type = (rowType.includes('egr') || rowType.includes('sal')) ? 'Egreso' : (rowType ? 'Ingreso' : defaultSingleType);
         if(rawAmt < 0) type = 'Egreso';
         let absAmt = Math.abs(rawAmt);
         let isLeonel = allowLeonelImport && /\b(leonel|l\.?c\.?\s*leonel)\b/i.test(desc);
