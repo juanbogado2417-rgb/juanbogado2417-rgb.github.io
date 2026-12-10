@@ -125,6 +125,11 @@ body.force-desktop .months-12-grid{grid-template-columns:repeat(4,1fr)}
 body.force-desktop .formgrid,.force-desktop .clientlist{grid-template-columns:1fr 1fr}
 body.force-desktop .subclient-metrics-grid{grid-template-columns:repeat(2,1fr)}
 body.force-desktop.is-admin .subclient-metrics-grid{grid-template-columns:repeat(3,1fr)}
+
+.pos{color:var(--green)!important}.neg{color:var(--red)!important}
+.month-tile.neg-month,.mini-month-card.neg-month{border-color:#fca5a5;background:#fef2f2}
+.month-tile.neg-month.selected{border-color:#dc2626}
+.month-tile.neg-month .month-tile-title span:first-child{color:#b91c1c}
 </style>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
@@ -206,6 +211,7 @@ body.force-desktop.is-admin .subclient-metrics-grid{grid-template-columns:repeat
     <button data-tab="yearlyView">📅 Año y 12 Meses</button>
     <button data-tab="clients" id="tabClientsBtn" class="admin-only">Clientes</button>
     <button data-tab="subClientsTab">👥 Sub-clientes</button>
+    <button data-tab="uberTab" id="tabUberBtn" style="display:none">🚗 Uber</button>
     <button data-tab="scanner" class="admin-only">📄 Carga de Facturas y Excel</button>
   </nav>
 
@@ -444,6 +450,38 @@ body.force-desktop.is-admin .subclient-metrics-grid{grid-template-columns:repeat
         <div id="selectedMonthChartMini" style="min-width:220px"></div>
       </div>
       <div class="muted">Para ver o editar el listado completo de movimientos, ingresá a la pestaña <b>Movimientos</b>.</div>
+    </div>
+  </section>
+
+  <section id="uberTab" hidden>
+    <div class="toolbar">
+      <div><h1>🚗 Uber</h1><div class="muted">Gastos y devoluciones detectados por la palabra "Uber" en la descripción o categoría.</div></div>
+      <button class="secondary" id="uberExport">Exportar CSV</button>
+    </div>
+    <div class="filters">
+      <select id="uberClient"></select>
+      <input id="uberMonth" type="month">
+      <button class="secondary" id="uberClear">Limpiar</button>
+    </div>
+    <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(140px,1fr))">
+      <div class="metric"><small>Gastos Uber</small><strong class="neg" id="uberGas">$0</strong></div>
+      <div class="metric"><small>Devoluciones</small><strong class="pos" id="uberDev">$0</strong></div>
+      <div class="metric"><small>Neto gastado</small><strong id="uberNet">$0</strong></div>
+      <div class="metric"><small>Movimientos</small><strong id="uberCount">0</strong></div>
+    </div>
+    <div class="panel" style="margin-bottom:14px">
+      <h2>Resumen por mes</h2>
+      <div class="tablewrap"><table class="mobile-card-table">
+        <thead><tr><th>Mes</th><th>Gastos</th><th>Devoluciones</th><th>Neto</th></tr></thead>
+        <tbody id="uberMonths"></tbody>
+      </table></div>
+    </div>
+    <div class="panel">
+      <h2>Detalle</h2>
+      <div class="tablewrap"><table class="mobile-card-table">
+        <thead><tr><th>Fecha</th><th>Cliente</th><th>Tipo</th><th>Descripción</th><th>Importe</th></tr></thead>
+        <tbody id="uberRows"></tbody>
+      </table></div>
     </div>
   </section>
 
@@ -723,6 +761,13 @@ async function saveAdmin(){
   localStorage.setItem(LS+'admin2',JSON.stringify({s:adminSalt,d:await seal({v:1,clients,moves,taxes,subClients,importHistory},adminKey)}));
 }
 function isOrianaClient(c){if(!c)return false;return !!c.leonel||String(c.name||'').toLowerCase().includes('oriana')}
+function canAccessUber(){
+  if(currentRole==='admin') return true;
+  if(currentRole==='client' && currentClientId){
+    return isOrianaClient(clients.find(c=>c.id===currentClientId));
+  }
+  return false;
+}
 function sanitizeMovesForOriana(){
   moves=moves.map(m=>{
     if(m.type==='Fondo Leonel'&&!isOrianaClient(clients.find(c=>c.id===m.clientId)))
@@ -792,6 +837,7 @@ function updateSessionView(){
   $('switchRoleBtn').style.display = loggedIn ? 'inline-block' : 'none';
   $('lockNowBtn').style.display = loggedIn ? 'inline-block' : 'none';
   $('changePinBtn').style.display = currentRole === 'admin' ? 'inline-block' : 'none';
+  if($('tabUberBtn')) $('tabUberBtn').style.display = (loggedIn && canAccessUber()) ? 'inline-block' : 'none';
   document.body.classList.toggle('is-admin', currentRole === 'admin');
   if(!loggedIn){
     $('userRoleBadge').textContent = '🔒 Sin sesión';
@@ -863,17 +909,32 @@ $('gateClientForm').onsubmit = async (e)=>{
   e.preventDefault();
   if(lockLeft('c')){ alert('Demasiados intentos. Probá en unos minutos.'); return; }
   let cuit=normalizeTaxId($('gateClientCuit').value), pin=$('gateClientPin').value;
+  let db;
   try{
-    let db=await (await fetch('datos.json?_='+Date.now(),{cache:'no-store'})).json();
-    let rec=db.c[await cuitId(cuit)];
-    let d=rec?await unseal(rec.d,await kdf(pin,unb64(rec.s))):null;
-    if(!d){ failAttempt('c'); alert('CUIT/CUIL o clave incorrectos.'); return; }
-    okAttempt('c');
-    clients=[d.client]; moves=d.moves||[]; subClients=d.subClients||[]; taxes=[]; importHistory=[];
-    currentRole='client'; currentClientId=d.client.id;
-    $('gateClientPin').value='';
-    updateSessionView(); tab('dashboard'); render(); showToast(`Bienvenido/a, ${d.client.name}`);
-  }catch(err){ alert('No se pudieron cargar los datos. Revisá tu conexión.'); }
+    let res=await fetch('datos.json?_='+Date.now(),{cache:'no-store'});
+    if(!res.ok) throw new Error(`HTTP ${res.status} al leer datos.json`);
+    db=await res.json();
+  }catch(err){
+    alert(`No se pudo leer datos.json (${err.message}). Verificá que datos.json esté subido y válido en el servidor.`);
+    return;
+  }
+  if(!db || !db.c){
+    alert('El archivo datos.json no tiene el formato esperado.');
+    return;
+  }
+  let rec=db.c[await cuitId(cuit)];
+  if(!rec){
+    failAttempt('c');
+    alert('No se encontró ese CUIT/CUIL en datos.json. Si creaste o editaste el cliente recién, exportá datos.json y subilo.');
+    return;
+  }
+  let d=await unseal(rec.d,await kdf(pin,unb64(rec.s)));
+  if(!d){ failAttempt('c'); alert('CUIT/CUIL o clave incorrectos.'); return; }
+  okAttempt('c');
+  clients=[d.client]; moves=d.moves||[]; subClients=d.subClients||[]; taxes=[]; importHistory=[];
+  currentRole='client'; currentClientId=d.client.id;
+  $('gateClientPin').value='';
+  updateSessionView(); tab('dashboard'); render(); showToast(`Bienvenido/a, ${d.client.name}`);
 };
 
 $('gateAdminForm').onsubmit = async (e)=>{
@@ -924,9 +985,11 @@ const persist=()=>{
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function tab(n){
   if(currentRole !== 'admin' && (n === 'clients' || n === 'scanner')) n = 'dashboard';
+  if(n === 'uberTab' && !canAccessUber()) n = 'dashboard';
   document.querySelectorAll('main>section').forEach(s=>s.hidden=s.id!==n);
   document.querySelectorAll('.tabs button').forEach(b=>b.classList.toggle('active',b.dataset.tab===n));
   if(n === 'yearlyView') renderYearlyView();
+  if(n === 'uberTab') renderUber();
   if(n === 'subClientsTab'){ subClientsVisibleLimit = PAGE_SIZE; renderSubClientsView(); }
   if(n === 'scanner') renderImportHistory();
   if(n === 'movementsTab'){ movesVisibleLimit = PAGE_SIZE; renderMovementsTab(); }
@@ -1256,7 +1319,7 @@ function render(){
       let expPct = mExp > 0 ? Math.max(6, (mExp / maxVal) * 80) : 2;
       let funPct = mFun > 0 ? Math.max(6, (mFun / maxVal) * 80) : 2;
 
-      return `<div class="mini-month-card">
+      return `<div class="mini-month-card ${mBal<0?'neg-month':''}">
         <div style="display:flex;justify-content:space-between;align-items:center">
           <b style="font-size:15px;color:var(--navy)">${formatMonthLabel(ym)}</b>
           <span class="pill">${mMoves.length} movs</span>
@@ -1318,6 +1381,7 @@ function render(){
   if(activeReportClientId) updateClientReportModal();
   if(!$('movementsTab').hidden) renderMovementsTab();
   if(!$('yearlyView').hidden) renderYearlyView();
+  if(!$('uberTab').hidden) renderUber();
   if(!$('subClientsTab').hidden) renderSubClientsView();
   if(!$('scanner').hidden) renderImportHistory();
 }
@@ -1568,7 +1632,7 @@ function renderYearlyView(){
     let finalClass = mFinal >= 0 ? 'pos' : 'neg';
     let isSel = mCode === selectedCalendarMonth;
 
-    return `<div class="month-tile ${isSel?'selected':''}" onclick="selectCalendarMonth('${mCode}')">
+    return `<div class="month-tile ${isSel?'selected':''} ${mFinal<0?'neg-month':''}" onclick="selectCalendarMonth('${mCode}')">
       <div class="month-tile-title">
         <span>${mName}</span>
         <span class="pill" style="${mMoves.length?'background:#dbeafe;color:#1e40af':'background:#f1f5f9;color:#64748b'}">${mMoves.length}</span>
@@ -2068,6 +2132,50 @@ function parseArcaDocument(text){
   }
   return { date, amount, description: `${docType} ${compNumber}`.trim() };
 }
+
+const isUber=m=>/uber/i.test(String(m.description||'')+' '+String(m.category||''));
+const isUberRefund=m=>m.type==='Ingreso'||/devol|reembols|refund|reintegro|cr[eé]dito/i.test(String(m.description||''));
+let uberList=[];
+function renderUber(){
+  if(!canAccessUber()) return;
+  let sel=$('uberClient');
+  if(currentRole==='client'&&currentClientId){
+    let c=clients.find(x=>x.id===currentClientId);
+    sel.innerHTML=`<option value="${esc(currentClientId)}">${esc(c?c.name:'Cliente')}</option>`; sel.disabled=true;
+  } else {
+    let old=sel.value; sel.disabled=false;
+    let orianaClients=[...clients].reverse().filter(c=>isOrianaClient(c));
+    sel.innerHTML=(orianaClients.length>1?'<option value="">Todas las cuentas de Oriana</option>':'')+orianaClients.map(c=>`<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('');
+    if(old && orianaClients.some(c=>c.id===old)) sel.value=old;
+  }
+  let cid=sel.value, month=$('uberMonth').value;
+  uberList=moves.filter(m=>{
+    let owner=clients.find(c=>c.id===m.clientId);
+    if(!isOrianaClient(owner)) return false;
+    return isUber(m)&&m.type!=='Fondo Leonel'&&(!cid||m.clientId===cid)&&(!month||m.date.startsWith(month));
+  }).sort((a,b)=>b.date.localeCompare(a.date));
+  let gas=0,dev=0,byMonth={};
+  let rows=uberList.map(m=>{
+    let ref=isUberRefund(m), ym=m.date.slice(0,7);
+    byMonth[ym]=byMonth[ym]||{g:0,d:0};
+    if(ref){dev+=m.amount;byMonth[ym].d+=m.amount}else{gas+=m.amount;byMonth[ym].g+=m.amount}
+    let name=clients.find(c=>c.id===m.clientId)?.name||'-';
+    return `<tr><td data-label="Fecha">${esc(m.date)}</td><td data-label="Cliente">${esc(name)}</td>
+    <td data-label="Tipo"><span style="font-weight:700;color:${ref?'var(--green)':'var(--red)'}">${ref?'Devolución':'Gasto'}</span></td>
+    <td data-label="Descripción">${esc(m.description)}</td><td data-label="Importe"><b>${fmt(m.amount)}</b></td></tr>`;
+  }).join('');
+  $('uberRows').innerHTML=rows||'<tr><td colspan="5" class="empty">No se detectaron movimientos de Uber.</td></tr>';
+  let net=gas-dev;
+  $('uberGas').textContent=fmt(gas); $('uberDev').textContent=fmt(dev); $('uberNet').textContent=fmt(net);
+  $('uberNet').className=net>0?'neg':'pos'; $('uberCount').textContent=uberList.length;
+  $('uberMonths').innerHTML=Object.keys(byMonth).sort().reverse().map(ym=>{
+    let v=byMonth[ym], n=v.g-v.d;
+    return `<tr><td data-label="Mes">${formatMonthLabel(ym)}</td><td data-label="Gastos" class="neg">${fmt(v.g)}</td><td data-label="Devoluciones" class="pos">${fmt(v.d)}</td><td data-label="Neto"><b class="${n>0?'neg':'pos'}">${fmt(n)}</b></td></tr>`;
+  }).join('')||'<tr><td colspan="4" class="empty">Sin datos.</td></tr>';
+}
+$('uberClient').onchange=renderUber; $('uberMonth').onchange=renderUber;
+$('uberClear').onclick=()=>{$('uberMonth').value='';if(currentRole==='admin')$('uberClient').selectedIndex=0;renderUber()};
+$('uberExport').onclick=()=>exportMovesRows(uberList,'ContabilidadEnCasa_Uber.csv');
 
 updateSessionView();
 checkForNewPublishedVersion(false);
