@@ -2254,122 +2254,121 @@ function parseArgNumber(val) {
   return Number.isFinite(num) ? Math.round(num * 100) / 100 : 0;
 }
 
-function analyzeAdaptiveExcelSheet(rows, sheetName, fileName, targetClientId, baseYear, defaultSingleType){
+function readCellAmountStrict(ws, rIdx, cIdx) {
+  if (!ws || cIdx < 0) return 0;
+  const addr = XLSX.utils.encode_cell({ r: rIdx, c: cIdx });
+  const cell = ws[addr];
+  if (!cell) return 0;
+
+  if (cell.f) {
+    const fStr = String(cell.f).trim();
+    if (/:/i.test(fStr) || /SUMIF|SUBTOTAL|SUMA\.SI/i.test(fStr)) return 0;
+    if (typeof cell.v === 'number' && Number.isFinite(cell.v)) {
+      return Math.round(cell.v * 100) / 100;
+    }
+    const evalRes = bcEvalSimpleFormula(fStr);
+    return evalRes !== null ? evalRes : 0;
+  }
+
+  if (typeof cell.v === 'number' && Number.isFinite(cell.v)) {
+    return Math.round(cell.v * 100) / 100;
+  }
+  return parseArgNumber(cell.v);
+}
+
+function readCellTextStrict(ws, rIdx, cIdx) {
+  if (!ws || cIdx < 0) return '';
+  const addr = XLSX.utils.encode_cell({ r: rIdx, c: cIdx });
+  const cell = ws[addr];
+  if (!cell || cell.v === null || cell.v === undefined) return '';
+  if (cell.v instanceof Date) return cell.v;
+  return String(cell.w || cell.v).trim();
+}
+
+function analyzeAdaptiveExcelSheet(ws, sheetName, fileName, targetClientId, baseYear, defaultSingleType) {
   let candidates = [], skippedDup = 0;
-  let sheetMonthInfo = parseSheetMonthNumber(sheetName, baseYear);
-  let fallbackStartDate = `${sheetMonthInfo.year}-${sheetMonthInfo.month}-01`;
+  if (!ws || !ws['!ref']) return { candidates, skippedDup };
 
-  let headerIdx = -1, incAmtCol = -1, expAmtCol = -1;
-  let fechaCols = [], descCols = [];
-  let singleDateCol = -1, singleDescCol = -1, singleAmtCol = -1, singleTypeCol = -1;
+  const range = XLSX.utils.decode_range(ws['!ref']);
+  const sheetMonthInfo = parseSheetMonthNumber(sheetName, baseYear);
+  const fallbackStartDate = `${sheetMonthInfo.year}-${sheetMonthInfo.month}-01`;
 
-  for(let i = 0; i < Math.min(rows.length, 6); i++){
-    let r = (rows[i] || []).map(c => bcNormHeader(c));
+  let headerRow = -1;
+  let incAmtCol = -1, incDescCol = -1, incDateCol = -1;
+  let expAmtCol = -1, expDescCol = -1, expDateCol = -1;
+
+  for (let r = range.s.r; r <= Math.min(range.e.r, range.s.r + 5); r++) {
     let eCol = -1, sCol = -1;
     let fCols = [], dCols = [];
-    for(let c = 0; c < r.length; c++){
-      let cell = r[c];
-      if(!cell) continue;
-      if(cell === 'fecha' || cell.includes('fecha')) fCols.push(c);
-      if(cell === 'descripcion' || cell === 'nombre' || cell.includes('descrip') || cell.includes('concepto') || cell.includes('detalle')) dCols.push(c);
-      if(eCol === -1 && (cell === 'entrada' || cell === 'entradas' || cell === 'ingreso' || cell === 'ingresos' || cell === 'haber')){
-        if(dCols.some(dc => dc < c)) eCol = c;
+    for (let c = range.s.c; c <= Math.min(range.e.c, 10); c++) {
+      const norm = bcNormHeader(readCellTextStrict(ws, r, c));
+      if (!norm) continue;
+      if (norm === 'fecha' || norm.includes('fecha')) fCols.push(c);
+      if (norm === 'descripcion' || norm === 'nombre' || norm.includes('descrip') || norm.includes('concepto') || norm.includes('detalle')) dCols.push(c);
+      if (eCol === -1 && (norm === 'entrada' || norm === 'entradas' || norm === 'ingreso' || norm === 'ingresos')) {
+        if (dCols.some(dc => dc < c)) eCol = c;
       }
-      if(sCol === -1 && (cell === 'salida' || cell === 'salidas' || cell === 'egreso' || cell === 'egresos' || cell === 'debe')){
-        if(dCols.some(dc => dc < c)) sCol = c;
+      if (sCol === -1 && (norm === 'salida' || norm === 'salidas' || norm === 'egreso' || norm === 'egresos')) {
+        if (dCols.some(dc => dc < c)) sCol = c;
       }
-      if(singleDateCol === -1 && cell.includes('fecha')) singleDateCol = c;
-      if(singleDescCol === -1 && (cell.includes('descrip') || cell.includes('nombre') || cell.includes('concepto') || cell.includes('detalle'))) singleDescCol = c;
-      if(singleAmtCol === -1 && (cell.includes('importe') || cell.includes('monto') || cell.includes('total') || cell === 'valor')) singleAmtCol = c;
-      if(singleTypeCol === -1 && cell === 'tipo') singleTypeCol = c;
     }
-    if(eCol !== -1 || sCol !== -1){
-      headerIdx = i;
+    if (eCol !== -1 || sCol !== -1) {
+      headerRow = r;
       incAmtCol = eCol;
       expAmtCol = sCol;
-      fechaCols = fCols;
-      descCols = dCols;
+      if (incAmtCol !== -1) {
+        incDescCol = [...dCols].reverse().find(c => c < incAmtCol) ?? (incAmtCol - 1);
+        incDateCol = [...fCols].reverse().find(c => c < incDescCol) ?? (incDescCol - 1);
+      }
+      if (expAmtCol !== -1) {
+        expDescCol = [...dCols].reverse().find(c => c < expAmtCol) ?? (expAmtCol - 1);
+        expDateCol = [...fCols].reverse().find(c => c < expDescCol) ?? (expDescCol - 1);
+      }
       break;
     }
   }
 
-  let hasDualCols = (incAmtCol !== -1 || expAmtCol !== -1);
-  if(hasDualCols){
-    let startRow = headerIdx >= 0 ? headerIdx + 1 : 0;
+  if (headerRow === -1) return { candidates, skippedDup };
 
-    const resolveBlock = (amtCol, type) => {
-      if(amtCol === -1) return null;
-      let dCol = [...descCols].reverse().find(c => c < amtCol);
-      if(dCol === undefined) dCol = amtCol - 1 >= 0 ? amtCol - 1 : -1;
-      let fCol = [...fechaCols].reverse().find(c => c < (dCol >= 0 ? dCol : amtCol));
-      if(fCol === undefined) fCol = (dCol >= 0 ? dCol : amtCol) - 1 >= 0 ? (dCol >= 0 ? dCol : amtCol) - 1 : -1;
-
-      let lastRow = startRow - 1;
-      for(let r = startRow; r < rows.length; r++){
-        let row = rows[r] || [];
-        let dVal = dCol >= 0 ? String(row[dCol] ?? '').trim() : '';
-        let aVal = parseArgNumber(row[amtCol]);
-        let dtVal = fCol >= 0 ? row[fCol] : null;
-        if(dVal || (aVal > 0 && aVal < 10000000000) || (dtVal !== null && dtVal !== '')){
-          lastRow = r;
-        }
+  const scanColumnBlock = (dateCol, descCol, amtCol, movType) => {
+    if (amtCol < 0) return;
+    let currentDate = fallbackStartDate;
+    for (let r = headerRow + 1; r <= range.e.r; r++) {
+      if (dateCol >= 0) {
+        const dCell = ws[XLSX.utils.encode_cell({ r, c: dateCol })];
+        const parsedDate = dCell ? extractDateFromCell(dCell.v, sheetMonthInfo) : null;
+        if (parsedDate) currentDate = parsedDate;
       }
-      return { type, fechaCol: fCol, descCol: dCol, amtCol, lastRow };
-    };
 
-    const scanDualBlock = (block) => {
-      if(!block || block.lastRow < startRow) return;
-      let currentDate = fallbackStartDate;
-      for(let r = startRow; r <= block.lastRow; r++){
-        let row = rows[r] || [];
-        let parsedDate = block.fechaCol >= 0 ? extractDateFromCell(row[block.fechaCol], sheetMonthInfo) : null;
-        if(parsedDate) currentDate = parsedDate;
+      const rawDesc = descCol >= 0 ? readCellTextStrict(ws, r, descCol).replace(/\s+/g, ' ').trim() : '';
+      const amt = readCellAmountStrict(ws, r, amtCol);
 
-        let rawDesc = block.descCol >= 0 ? String(row[block.descCol] ?? '').replace(/\s+/g, ' ').trim() : '';
-        let amt = parseArgNumber(row[block.amtCol]);
+      if (/^(total|subtotal|ganancia|final|saldo|suma)\b/i.test(rawDesc)) continue;
 
-        if(amt > 0 && amt < 10000000000 && !/^(total|subtotal|ganancia|final)\b/i.test(rawDesc)){
-          let isInc = block.type === 'Ingreso';
-          let item = {
-            date: currentDate,
-            clientId: targetClientId,
-            type: block.type,
-            category: isInc ? 'Ventas / facturación' : 'Otros',
-            amount: amt,
-            description: rawDesc || `${isInc ? 'Entrada' : 'Salida'} (${sheetName} Fila ${r+1})`,
-            source: `Excel [${fileName}] · ${sheetName} (F${r+1})`
-          };
-          if(!isMovementDuplicate(item)) candidates.push(item); else skippedDup++;
-        }
-      }
-    };
-
-    scanDualBlock(resolveBlock(incAmtCol, 'Ingreso'));
-    scanDualBlock(resolveBlock(expAmtCol, 'Egreso'));
-  } else if(singleAmtCol !== -1){
-    let startRow = headerIdx >= 0 ? headerIdx + 1 : 0;
-    let lastDate = fallbackStartDate;
-    for(let r = startRow; r < rows.length; r++){
-      let row = rows[r]; if(!row || !row.length) continue;
-      let parsedD = singleDateCol >= 0 ? extractDateFromCell(row[singleDateCol], sheetMonthInfo) : null;
-      if(parsedD) lastDate = parsedD;
-      let desc = singleDescCol >= 0 ? String(row[singleDescCol] || '').replace(/\s+/g, ' ').trim() : '';
-      let rawAmt = parseArgNumber(row[singleAmtCol]);
-      if(rawAmt !== 0 && Math.abs(rawAmt) < 10000000000 && !/^(total|subtotal|ganancia|final)\b/i.test(desc)){
-        let rowType = singleTypeCol >= 0 ? String(row[singleTypeCol] || '').toLowerCase() : '';
-        let type = defaultSingleType;
-        if(rowType.includes('ing') || rowType.includes('entr') || (rawAmt > 0 && !rowType)) type = (rowType.includes('egr') || rowType.includes('sal')) ? 'Egreso' : (rowType ? 'Ingreso' : defaultSingleType);
-        if(rawAmt < 0) type = 'Egreso';
-        let absAmt = Math.abs(rawAmt);
-        let item = { date: lastDate, clientId: targetClientId, type, category: type === 'Ingreso' ? 'Ventas / facturación' : 'Otros', amount: absAmt, description: desc || `Movimiento (${sheetName} Fila ${r+1})`, source: `Excel [${fileName}] · ${sheetName} (F${r+1})` };
-        if(!isMovementDuplicate(item)) candidates.push(item); else skippedDup++;
+      if (amt > 0 && amt < 10000000000) {
+        const isInc = movType === 'Ingreso';
+        const item = {
+          date: currentDate,
+          clientId: targetClientId,
+          type: movType,
+          category: isInc ? 'Ventas / facturación' : 'Otros',
+          amount: amt,
+          description: rawDesc || `${isInc ? 'Entrada' : 'Salida'} (${sheetName} Fila ${r + 1})`,
+          source: `Excel [${fileName}] · ${sheetName} · ${isInc ? 'Ent' : 'Sal'}-F${r + 1}`
+        };
+        if (!isMovementDuplicate(item)) candidates.push(item);
+        else skippedDup++;
       }
     }
-  }
+  };
+
+  scanColumnBlock(incDateCol, incDescCol, incAmtCol, 'Ingreso');
+  scanColumnBlock(expDateCol, expDescCol, expAmtCol, 'Egreso');
+
   return { candidates, skippedDup };
 }
 
-function isMovementDuplicate(newMov){
+function isMovementDuplicate(newMov) {
   let sig = `${newMov.date}_${newMov.clientId}_${newMov.type}_${newMov.amount}_${newMov.description.toLowerCase().trim()}`;
   return moves.some(m => `${m.date}_${m.clientId}_${m.type}_${m.amount}_${m.description.toLowerCase().trim()}` === sig);
 }
@@ -2448,13 +2447,14 @@ async function handleFilesSelected(files){
       try {
         let data = await file.arrayBuffer(), workbook = XLSX.read(data, {type: 'array', cellFormula: true, cellNF: true, cellDates: true}), sheetLog = '';
         workbook.SheetNames.forEach(sheetName => {
-          let worksheet = workbook.Sheets[sheetName]; if(!worksheet || !worksheet['!ref']) return;
-          let rows = XLSX.utils.sheet_to_json(worksheet, { header: 1, raw: true, defval: null });
-          if(!rows || !rows.length) return;
-          let res = analyzeAdaptiveExcelSheet(rows, sheetName, file.name, targetClientId, baseYear, defaultPdfType);
+          let worksheet = workbook.Sheets[sheetName];
+          if(!worksheet || !worksheet['!ref']) return;
+          let res = analyzeAdaptiveExcelSheet(worksheet, sheetName, file.name, targetClientId, baseYear, defaultPdfType);
           collected.push(...res.candidates);
           skippedTotal += res.skippedDup;
-          sheetLog += `  • ${sheetName}: ${res.candidates.length} detectados | ${res.skippedDup} duplicados\n`;
+          let sumIn = res.candidates.filter(x => x.type === 'Ingreso').reduce((s, x) => s + x.amount, 0);
+          let sumOut = res.candidates.filter(x => x.type === 'Egreso').reduce((s, x) => s + x.amount, 0);
+          sheetLog += `  • ${sheetName}: ${res.candidates.length} movs | Entradas: ${fmt(sumIn)} | Salidas: ${fmt(sumOut)}\n`;
         });
         logText += `📊 ${file.name}\n${sheetLog}\n`;
       } catch(err){ logText += `❌ Error en ${file.name}: ${err.message}\n\n`; }
