@@ -2143,6 +2143,35 @@ dropZone.ondragleave = (e)=>{ e.preventDefault(); dropZone.classList.remove('dra
 dropZone.ondrop = (e)=>{ e.preventDefault(); dropZone.classList.remove('dragover'); if(e.dataTransfer.files && e.dataTransfer.files.length > 0) handleFilesSelected(e.dataTransfer.files); };
 fileInput.onchange = ()=>{ if(fileInput.files && fileInput.files.length > 0) handleFilesSelected(fileInput.files); };
 
+function bcNormHeader(val) {
+  return String(val ?? '')
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, ' ');
+}
+
+function bcEvalSimpleFormula(exprStr) {
+  const expr = String(exprStr || '').trim();
+  if (!expr || !/^[0-9+\-*/().\s]+$/.test(expr)) return null;
+  let depth = 0;
+  for (const ch of expr) {
+    if (ch === '(') depth++;
+    else if (ch === ')') {
+      depth--;
+      if (depth < 0) return null;
+    }
+  }
+  if (depth !== 0) return null;
+  try {
+    const val = Function(`"use strict"; return (${expr});`)();
+    return typeof val === 'number' && Number.isFinite(val) ? val : null;
+  } catch (_) {
+    return null;
+  }
+}
+
 function parseSheetMonthNumber(sheetName, baseYear){
   let s = String(sheetName || '').toLowerCase().trim();
   let yearMatch = s.match(/(20\d{2})/);
@@ -2160,21 +2189,27 @@ function parseSheetMonthNumber(sheetName, baseYear){
 function extractDateFromCell(dateCellVal, sheetMonthInfo){
   if(dateCellVal === null || dateCellVal === undefined || dateCellVal === '') return null;
   let year = sheetMonthInfo.year, month = sheetMonthInfo.month;
+  if(dateCellVal instanceof Date && !isNaN(dateCellVal.getTime())){
+    let y = dateCellVal.getFullYear();
+    let m = String(dateCellVal.getMonth() + 1).padStart(2, '0');
+    let d = String(dateCellVal.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
   if(typeof dateCellVal === 'number'){
-    if(dateCellVal > 25000 && dateCellVal < 65000){
+    if(dateCellVal > 20000 && dateCellVal < 80000){
       let utcDays = Math.floor(dateCellVal - 25569);
       let d = new Date(utcDays * 86400 * 1000);
-      if(!isNaN(d.getTime())) return d.toISOString().slice(0,10);
+      if(!isNaN(d.getTime())) return `${d.getUTCFullYear()}-${String(d.getUTCMonth()+1).padStart(2,'0')}-${String(d.getUTCDate()).padStart(2,'0')}`;
     } else if(dateCellVal >= 1 && dateCellVal <= 31){
       return `${year}-${month}-${String(Math.floor(dateCellVal)).padStart(2, '0')}`;
     }
   } else {
     let str = String(dateCellVal).trim().toLowerCase();
-    let isoMatch = str.match(/\b(20\d{2})[\/.-](0?[1-9]|1[0-2])[\/.-](0?[1-9]|[12]\d|3[01])\b/);
+    let isoMatch = str.match(/\b(20\d{2})[\/.\-](0?[1-9]|1[0-2])[\/.\-](0?[1-9]|[12]\d|3[01])\b/);
     if(isoMatch) return `${isoMatch[1]}-${isoMatch[2].padStart(2,'0')}-${isoMatch[3].padStart(2,'0')}`;
-    let latamMatch = str.match(/\b(0?[1-9]|[12]\d|3[01])[\/.-](0?[1-9]|1[0-2])[\/.-](20\d{2})\b/);
+    let latamMatch = str.match(/\b(0?[1-9]|[12]\d|3[01])[\/.\-](0?[1-9]|1[0-2])[\/.\-](20\d{2})\b/);
     if(latamMatch) return `${latamMatch[3]}-${latamMatch[2].padStart(2,'0')}-${latamMatch[1].padStart(2,'0')}`;
-    let shortLatam = str.match(/\b(0?[1-9]|[12]\d|3[01])[\/.-](0?[1-9]|1[0-2])[\/.-](\d{2})\b/);
+    let shortLatam = str.match(/\b(0?[1-9]|[12]\d|3[01])[\/.\-](0?[1-9]|1[0-2])[\/.\-](\d{2})\b/);
     if(shortLatam) return `20${shortLatam[3]}-${shortLatam[2].padStart(2,'0')}-${shortLatam[1].padStart(2,'0')}`;
     let textMonthMatch = str.match(/\b(0?[1-9]|[12]\d|3[01])\s+(?:de\s+)?([a-záéíóú]+)(?:\s+(?:de\s+)?(20\d{2}|\d{2}))?\b/i);
     if(textMonthMatch && MONTH_MAP_ES[textMonthMatch[2]]){
@@ -2188,8 +2223,15 @@ function extractDateFromCell(dateCellVal, sheetMonthInfo){
 }
 
 function parseArgNumber(val) {
-  if (typeof val === 'number') return isNaN(val) ? 0 : val;
-  let clean = String(val || '').replace(/\$/g, '').replace(/ARS/ig, '').replace(/\u00a0/g, ' ').trim();
+  if (typeof val === 'number') return Number.isFinite(val) ? val : 0;
+  if (val instanceof Date) return 0;
+  let rawStr = String(val ?? '').trim();
+  if (!rawStr) return 0;
+  if (rawStr.startsWith('=')) {
+    let fVal = bcEvalSimpleFormula(rawStr.slice(1));
+    return fVal !== null ? fVal : 0;
+  }
+  let clean = rawStr.replace(/\$/g, '').replace(/ARS/ig, '').replace(/\u00a0/g, ' ').trim();
   if (!clean) return 0;
   if (/^\d{2}-\d{7,8}-\d$/.test(clean) || /^\d{4,5}-\d{7,8}$/.test(clean)) return 0;
   clean = clean.replace(/[^\d,.-]/g, '');
@@ -2204,66 +2246,110 @@ function parseArgNumber(val) {
     if (parts.length > 2 || (parts.length === 2 && parts[1].length === 3)) clean = clean.replace(/\./g, '');
   }
   let num = Number(clean);
-  return isNaN(num) ? 0 : num;
+  return Number.isFinite(num) ? num : 0;
 }
 
 function analyzeAdaptiveExcelSheet(rows, sheetName, fileName, targetClientId, baseYear, defaultSingleType){
   let candidates = [], skippedDup = 0;
   let sheetMonthInfo = parseSheetMonthNumber(sheetName, baseYear);
+  let fallbackStartDate = `${sheetMonthInfo.year}-${sheetMonthInfo.month}-01`;
 
   let headerIdx = -1, incAmtCol = -1, incDescCol = -1, incDateCol = -1, expAmtCol = -1, expDescCol = -1, expDateCol = -1;
+  let fechaCols = [], descCols = [];
   let singleDateCol = -1, singleDescCol = -1, singleAmtCol = -1, singleTypeCol = -1;
 
   for(let i = 0; i < Math.min(rows.length, 6); i++){
-    let r = rows[i].map(c => String(c||'').toLowerCase().trim());
+    let r = (rows[i] || []).map(c => bcNormHeader(c));
+    let eCol = -1, sCol = -1;
+    let fCols = [], dCols = [];
     for(let c = 0; c < r.length; c++){
       let cell = r[c];
-      if((cell.includes('entrada') || cell === 'ingreso' || cell === 'ingresos' || cell === 'haber') && c >= 1){
-        incAmtCol = c; incDescCol = c - 1; incDateCol = c >= 2 ? c - 2 : 0; headerIdx = i;
+      if(!cell) continue;
+      if(cell === 'fecha' || cell.includes('fecha')) fCols.push(c);
+      if(cell === 'descripcion' || cell === 'nombre' || cell.includes('descrip') || cell.includes('concepto') || cell.includes('detalle')) dCols.push(c);
+      if(cell === 'entrada' || cell === 'entradas' || cell === 'ingreso' || cell === 'ingresos' || cell === 'haber' || cell.includes('entrada')){
+        eCol = c;
       }
-      if((cell.includes('salida') || cell === 'egreso' || cell === 'egresos' || cell === 'debe') && c >= 1){
-        expAmtCol = c; expDescCol = c - 1; expDateCol = c >= 2 ? c - 2 : 4; headerIdx = i;
+      if(cell === 'salida' || cell === 'salidas' || cell === 'egreso' || cell === 'egresos' || cell === 'debe' || cell.includes('salida')){
+        sCol = c;
       }
       if(singleDateCol === -1 && cell.includes('fecha')) singleDateCol = c;
-      if(singleDescCol === -1 && (cell.includes('descrip') || cell.includes('concepto') || cell.includes('detalle'))) singleDescCol = c;
+      if(singleDescCol === -1 && (cell.includes('descrip') || cell.includes('nombre') || cell.includes('concepto') || cell.includes('detalle'))) singleDescCol = c;
       if(singleAmtCol === -1 && (cell.includes('importe') || cell.includes('monto') || cell.includes('total') || cell === 'valor')) singleAmtCol = c;
       if(singleTypeCol === -1 && cell === 'tipo') singleTypeCol = c;
     }
-    if(incAmtCol !== -1 || expAmtCol !== -1) break;
+    if(eCol !== -1 || sCol !== -1){
+      headerIdx = i;
+      incAmtCol = eCol;
+      expAmtCol = sCol;
+      fechaCols = fCols;
+      descCols = dCols;
+      break;
+    }
   }
 
   let hasDualCols = (incAmtCol !== -1 || expAmtCol !== -1);
   if(hasDualCols){
-    if(incAmtCol === -1){ incDateCol = 0; incDescCol = 1; incAmtCol = 2; }
-    if(expAmtCol === -1){ expDateCol = 5; expDescCol = 6; expAmtCol = 7; }
     let startRow = headerIdx >= 0 ? headerIdx + 1 : 0;
-    let lastIncDate = `${sheetMonthInfo.year}-${sheetMonthInfo.month}-01`, lastExpDate = `${sheetMonthInfo.year}-${sheetMonthInfo.month}-01`;
 
-    for(let r = startRow; r < rows.length; r++){
-      let row = rows[r]; if(!row || !row.length) continue;
-      let parsedIncDate = extractDateFromCell(row[incDateCol], sheetMonthInfo);
-      if(parsedIncDate) lastIncDate = parsedIncDate;
-      let incDesc = String(row[incDescCol] || '').trim(), amtInc = parseArgNumber(row[incAmtCol]);
-      if(amtInc > 0 && amtInc < 10000000000 && !/^(total|subtotal|ganancia|final)\b/i.test(incDesc)){
-        let item = { date: lastIncDate, clientId: targetClientId, type: 'Ingreso', category: 'Ventas / facturación', amount: amtInc, description: incDesc || `Entrada (${sheetName} Fila ${r+1})`, source: `Excel [${fileName}] · ${sheetName}` };
-        if(!isMovementDuplicate(item)) candidates.push(item); else skippedDup++;
+    const resolveBlock = (amtCol, type) => {
+      if(amtCol === -1) return null;
+      let dCol = [...descCols].reverse().find(c => c < amtCol);
+      if(dCol === undefined) dCol = amtCol - 1 >= 0 ? amtCol - 1 : -1;
+      let fCol = [...fechaCols].reverse().find(c => c < (dCol >= 0 ? dCol : amtCol));
+      if(fCol === undefined) fCol = (dCol >= 0 ? dCol : amtCol) - 1 >= 0 ? (dCol >= 0 ? dCol : amtCol) - 1 : -1;
+
+      // Calcula la última fila con datos reales de este bloque para no cortar por huecos intermedios
+      let lastRow = startRow - 1;
+      for(let r = startRow; r < rows.length; r++){
+        let row = rows[r] || [];
+        let dVal = dCol >= 0 ? String(row[dCol] ?? '').trim() : '';
+        let aVal = parseArgNumber(row[amtCol]);
+        let dtVal = fCol >= 0 ? row[fCol] : null;
+        if(dVal || (aVal > 0 && aVal < 10000000000) || (dtVal !== null && dtVal !== '')){
+          lastRow = r;
+        }
       }
-      let parsedExpDate = extractDateFromCell(row[expDateCol], sheetMonthInfo);
-      if(parsedExpDate) lastExpDate = parsedExpDate;
-      let expDesc = String(row[expDescCol] || '').trim(), amtExp = parseArgNumber(row[expAmtCol]);
-      if(amtExp > 0 && amtExp < 10000000000 && !/^(total|subtotal|ganancia|final)\b/i.test(expDesc)){
-        let item = { date: lastExpDate, clientId: targetClientId, type: 'Egreso', category: 'Otros', amount: amtExp, description: expDesc || `Salida (${sheetName} Fila ${r+1})`, source: `Excel [${fileName}] · ${sheetName}` };
-        if(!isMovementDuplicate(item)) candidates.push(item); else skippedDup++;
+      return { type, fechaCol: fCol, descCol: dCol, amtCol, lastRow };
+    };
+
+    const scanDualBlock = (block) => {
+      if(!block || block.lastRow < startRow) return;
+      let currentDate = fallbackStartDate;
+      for(let r = startRow; r <= block.lastRow; r++){
+        let row = rows[r] || [];
+        let parsedDate = block.fechaCol >= 0 ? extractDateFromCell(row[block.fechaCol], sheetMonthInfo) : null;
+        if(parsedDate) currentDate = parsedDate;
+
+        let rawDesc = block.descCol >= 0 ? String(row[block.descCol] ?? '').replace(/\s+/g, ' ').trim() : '';
+        let amt = parseArgNumber(row[block.amtCol]);
+
+        if(amt > 0 && amt < 10000000000 && !/^(total|subtotal|ganancia|final)\b/i.test(rawDesc)){
+          let isInc = block.type === 'Ingreso';
+          let item = {
+            date: currentDate,
+            clientId: targetClientId,
+            type: block.type,
+            category: isInc ? 'Ventas / facturación' : 'Otros',
+            amount: amt,
+            description: rawDesc || `${isInc ? 'Entrada' : 'Salida'} (${sheetName} Fila ${r+1})`,
+            source: `Excel [${fileName}] · ${sheetName}`
+          };
+          if(!isMovementDuplicate(item)) candidates.push(item); else skippedDup++;
+        }
       }
-    }
+    };
+
+    scanDualBlock(resolveBlock(incAmtCol, 'Ingreso'));
+    scanDualBlock(resolveBlock(expAmtCol, 'Egreso'));
   } else if(singleAmtCol !== -1){
     let startRow = headerIdx >= 0 ? headerIdx + 1 : 0;
-    let lastDate = `${sheetMonthInfo.year}-${sheetMonthInfo.month}-01`;
+    let lastDate = fallbackStartDate;
     for(let r = startRow; r < rows.length; r++){
       let row = rows[r]; if(!row || !row.length) continue;
       let parsedD = singleDateCol >= 0 ? extractDateFromCell(row[singleDateCol], sheetMonthInfo) : null;
       if(parsedD) lastDate = parsedD;
-      let desc = singleDescCol >= 0 ? String(row[singleDescCol] || '').trim() : '';
+      let desc = singleDescCol >= 0 ? String(row[singleDescCol] || '').replace(/\s+/g, ' ').trim() : '';
       let rawAmt = parseArgNumber(row[singleAmtCol]);
       if(rawAmt !== 0 && Math.abs(rawAmt) < 10000000000 && !/^(total|subtotal|ganancia|final)\b/i.test(desc)){
         let rowType = singleTypeCol >= 0 ? String(row[singleTypeCol] || '').toLowerCase() : '';
@@ -2356,18 +2442,11 @@ async function handleFilesSelected(files){
     let ext = file.name.split('.').pop().toLowerCase();
     if(['xlsx', 'xls', 'csv'].includes(ext)){
       try {
-        let data = await file.arrayBuffer(), workbook = XLSX.read(data, {type: 'array', cellFormula: true, cellNF: true, cellDates: false}), sheetLog = '';
+        let data = await file.arrayBuffer(), workbook = XLSX.read(data, {type: 'array', cellFormula: true, cellNF: true, cellDates: true}), sheetLog = '';
         workbook.SheetNames.forEach(sheetName => {
           let worksheet = workbook.Sheets[sheetName]; if(!worksheet || !worksheet['!ref']) return;
-          let range = XLSX.utils.decode_range(worksheet['!ref']), rows = [];
-          for(let R = range.s.r; R <= range.e.r; ++R){
-            let rowArr = [], hasData = false;
-            for(let C = range.s.c; C <= range.e.c; ++C){
-              let cell = worksheet[XLSX.utils.encode_cell({r:R, c:C})];
-              if(cell){ hasData = true; rowArr.push(cell.v !== undefined ? cell.v : (cell.w || '')); } else rowArr.push('');
-            }
-            if(hasData) rows.push(rowArr);
-          }
+          let rows = XLSX.utils.sheet_to_json(worksheet, { header: 1, raw: true, defval: null });
+          if(!rows || !rows.length) return;
           let res = analyzeAdaptiveExcelSheet(rows, sheetName, file.name, targetClientId, baseYear, defaultPdfType);
           collected.push(...res.candidates);
           skippedTotal += res.skippedDup;
