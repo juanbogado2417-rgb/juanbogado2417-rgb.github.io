@@ -1309,10 +1309,12 @@ $('deleteSelectedMoves').onclick = ()=>{
 };
 
 $('deleteAllMoves').onclick = ()=>{
-  if(!moves.length){ showToast('No hay movimientos para eliminar'); return; }
+  if(!moves.length && !pendingImportBatch){ showToast('No hay movimientos para eliminar'); return; }
   if(confirm(`¿Eliminar TODOS los movimientos (${moves.length} registros)?`)){
     lastDeletedMovesSnapshot = [...moves];
     moves = [];
+    pendingImportBatch = null;
+    if(typeof renderImportPreview === 'function') renderImportPreview();
     $('selectAllMoves').checked = false;
     persist();
     showToast('Base vaciada (podés deshacer)');
@@ -2153,11 +2155,16 @@ function bcNormHeader(val) {
 }
 
 function bcEvalSimpleFormula(exprStr) {
-  let expr = String(exprStr || '').trim();
+  let expr = String(exprStr || '').trim().replace(/^=/, '');
   if (!expr) return null;
   const sumMatch = expr.match(/^SUMA?\s*\(([^()]+)\)$/i);
   if (sumMatch) {
     expr = sumMatch[1].trim();
+  }
+  if (!expr.includes('.') && expr.includes(',')) {
+    expr = expr.replace(/,/g, '.');
+  } else {
+    expr = expr.replace(/,/g, '');
   }
   if (!/^[0-9+\-*/().\s]+$/.test(expr)) return null;
   let depth = 0;
@@ -2182,47 +2189,54 @@ function parseSheetMonthNumber(sheetName, baseYear){
   let yearMatch = s.match(/(20\d{2})/);
   let year = yearMatch ? yearMatch[1] : String(baseYear || new Date().getFullYear());
   let mMatch = s.match(/mes\s*0?([1-9]|1[0-2])\b/);
-  if(mMatch) return { year, month: mMatch[1].padStart(2, '0') };
+  if(mMatch) return { year, month: mMatch[1].padStart(2, '0'), explicitMonth: true };
   for(let [k, v] of Object.entries(MONTH_MAP_ES)){
-    if(new RegExp(`\\b${k}\\b`, 'i').test(s)) return { year, month: v };
+    if(new RegExp(`\\b${k}\\b`, 'i').test(s)) return { year, month: v, explicitMonth: true };
   }
   let numMatch = s.match(/^0?([1-9]|1[0-2])$/);
-  if(numMatch) return { year, month: numMatch[1].padStart(2, '0') };
-  return { year, month: '01' };
+  if(numMatch) return { year, month: numMatch[1].padStart(2, '0'), explicitMonth: true };
+  return { year, month: '01', explicitMonth: false };
 }
 
 function extractDateFromCell(dateCellVal, sheetMonthInfo){
   if(dateCellVal === null || dateCellVal === undefined || dateCellVal === '') return null;
-  let year = sheetMonthInfo.year, month = sheetMonthInfo.month;
+  const year = (sheetMonthInfo && sheetMonthInfo.year) ? String(sheetMonthInfo.year) : String(new Date().getFullYear());
+  const forcedMonth = (sheetMonthInfo && sheetMonthInfo.explicitMonth && sheetMonthInfo.month)
+    ? String(sheetMonthInfo.month).padStart(2, '0')
+    : null;
+
+  const formatNormalizedDate = (y, m, d) => {
+    const finalMonth = forcedMonth || String(m).padStart(2, '0');
+    const dayNum = Math.min(31, Math.max(1, parseInt(d, 10) || 1));
+    return `${y}-${finalMonth}-${String(dayNum).padStart(2, '0')}`;
+  };
+
   if(dateCellVal instanceof Date && !isNaN(dateCellVal.getTime())){
-    let y = dateCellVal.getFullYear();
-    let m = String(dateCellVal.getMonth() + 1).padStart(2, '0');
-    let d = String(dateCellVal.getDate()).padStart(2, '0');
-    return `${y}-${m}-${d}`;
+    return formatNormalizedDate(dateCellVal.getFullYear(), dateCellVal.getMonth() + 1, dateCellVal.getDate());
   }
   if(typeof dateCellVal === 'number'){
     if(dateCellVal > 20000 && dateCellVal < 80000){
       let utcDays = Math.floor(dateCellVal - 25569);
       let d = new Date(utcDays * 86400 * 1000);
-      if(!isNaN(d.getTime())) return `${d.getUTCFullYear()}-${String(d.getUTCMonth()+1).padStart(2,'0')}-${String(d.getUTCDate()).padStart(2,'0')}`;
+      if(!isNaN(d.getTime())) return formatNormalizedDate(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate());
     } else if(dateCellVal >= 1 && dateCellVal <= 31){
-      return `${year}-${month}-${String(Math.floor(dateCellVal)).padStart(2, '0')}`;
+      return formatNormalizedDate(year, forcedMonth || '01', Math.floor(dateCellVal));
     }
   } else {
     let str = String(dateCellVal).trim().toLowerCase();
     let isoMatch = str.match(/\b(20\d{2})[\/.\-](0?[1-9]|1[0-2])[\/.\-](0?[1-9]|[12]\d|3[01])\b/);
-    if(isoMatch) return `${isoMatch[1]}-${isoMatch[2].padStart(2,'0')}-${isoMatch[3].padStart(2,'0')}`;
+    if(isoMatch) return formatNormalizedDate(isoMatch[1], isoMatch[2], isoMatch[3]);
     let latamMatch = str.match(/\b(0?[1-9]|[12]\d|3[01])[\/.\-](0?[1-9]|1[0-2])[\/.\-](20\d{2})\b/);
-    if(latamMatch) return `${latamMatch[3]}-${latamMatch[2].padStart(2,'0')}-${latamMatch[1].padStart(2,'0')}`;
+    if(latamMatch) return formatNormalizedDate(latamMatch[3], latamMatch[2], latamMatch[1]);
     let shortLatam = str.match(/\b(0?[1-9]|[12]\d|3[01])[\/.\-](0?[1-9]|1[0-2])[\/.\-](\d{2})\b/);
-    if(shortLatam) return `20${shortLatam[3]}-${shortLatam[2].padStart(2,'0')}-${shortLatam[1].padStart(2,'0')}`;
+    if(shortLatam) return formatNormalizedDate(`20${shortLatam[3]}`, shortLatam[2], shortLatam[1]);
     let textMonthMatch = str.match(/\b(0?[1-9]|[12]\d|3[01])\s+(?:de\s+)?([a-záéíóú]+)(?:\s+(?:de\s+)?(20\d{2}|\d{2}))?\b/i);
     if(textMonthMatch && MONTH_MAP_ES[textMonthMatch[2]]){
       let y = textMonthMatch[3] ? (textMonthMatch[3].length===2 ? '20'+textMonthMatch[3] : textMonthMatch[3]) : year;
-      return `${y}-${MONTH_MAP_ES[textMonthMatch[2]]}-${textMonthMatch[1].padStart(2,'0')}`;
+      return formatNormalizedDate(y, MONTH_MAP_ES[textMonthMatch[2]], textMonthMatch[1]);
     }
     let dMatch = str.match(/^(0?[1-9]|[12]\d|3[01])$/);
-    if(dMatch) return `${year}-${month}-${dMatch[1].padStart(2, '0')}`;
+    if(dMatch) return formatNormalizedDate(year, forcedMonth || '01', dMatch[1]);
   }
   return null;
 }
@@ -2263,11 +2277,14 @@ function readCellAmountStrict(ws, rIdx, cIdx) {
   if (cell.f) {
     const fStr = String(cell.f).trim();
     if (/:/i.test(fStr) || /SUMIF|SUBTOTAL|SUMA\.SI/i.test(fStr)) return 0;
+    const evalRes = bcEvalSimpleFormula(fStr);
+    if (evalRes !== null && evalRes > 0) {
+      return evalRes;
+    }
     if (typeof cell.v === 'number' && Number.isFinite(cell.v)) {
       return Math.round(cell.v * 100) / 100;
     }
-    const evalRes = bcEvalSimpleFormula(fStr);
-    return evalRes !== null ? evalRes : 0;
+    return 0;
   }
 
   if (typeof cell.v === 'number' && Number.isFinite(cell.v)) {
@@ -2369,6 +2386,10 @@ function analyzeAdaptiveExcelSheet(ws, sheetName, fileName, targetClientId, base
 }
 
 function isMovementDuplicate(newMov) {
+  let src = String(newMov.source || '').trim().toLowerCase();
+  if (src.startsWith('excel [')) {
+    return moves.some(m => String(m.source || '').trim().toLowerCase() === src && m.clientId === newMov.clientId);
+  }
   let sig = `${newMov.date}_${newMov.clientId}_${newMov.type}_${newMov.amount}_${newMov.description.toLowerCase().trim()}`;
   return moves.some(m => `${m.date}_${m.clientId}_${m.type}_${m.amount}_${m.description.toLowerCase().trim()}` === sig);
 }
